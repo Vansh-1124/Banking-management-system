@@ -1,0 +1,580 @@
+BMS - Banking Management System
+Comprehensive Project Summary
+Generated from verified repository docs and code structure
+
+1. PROJECT IDENTITY
+
+BMS is a full-stack banking management system built to model a realistic retail banking workflow with role-based access control, immutable ledger accounting, approval queues, customer self-service, staff operations, document exports, fraud/risk safeguards, and Docker-based deployment.
+
+Primary goal:
+- Deliver a banking-style web application that supports account onboarding, deposits, withdrawals, transfers, product applications, tax deductions, customer rankings, statement generation, notifications, and administration.
+
+Business style:
+- Customer-first banking UI with back-office approval flows.
+- Immutable accounting records.
+- Strict separation between customer actions and staff approvals.
+- Transactional integrity for money movement.
+
+2. TECHNOLOGY STACK
+
+Backend:
+- Java 17
+- Spring Boot 3.2
+- Spring Security with JWT (HS512)
+- Spring Data JPA / Hibernate
+- MySQL 8.0
+- Jakarta Validation
+- PDF generation through PDFBox
+- WebSocket/STOMP support
+
+Frontend:
+- React 18
+- Vite
+- React Router
+- Context-based authentication
+- Service-based API client
+- CSS-based responsive UI
+
+Infrastructure:
+- Docker Compose
+- Multi-container deployment
+- Frontend served through Nginx
+- Backend container runs packaged Spring Boot jar
+- MySQL container with volume persistence
+
+3. TOP-LEVEL REPOSITORY STRUCTURE
+
+Verified top-level files and folders:
+- backend/
+- frontend/
+- docker-compose.yml
+- README.md
+- project.txt
+- implementation.txt
+- INTEGRATION_VERIFICATION.md
+- CONTAINER_LOGS_SUMMARY.md
+- .env.example
+
+4. CURRENT DEPLOYMENT MODEL
+
+Container ports:
+- Frontend: http://localhost on port 80
+- Backend API: http://localhost:8081/api
+- WebSocket: ws://localhost:8081/api/ws
+- MySQL: localhost:3307 mapped to container port 3306
+
+Docker Compose services:
+- frontend
+- backend
+- mysql
+
+Current compose characteristics:
+- Backend depends on MySQL healthcheck.
+- Frontend depends on backend start order.
+- Runtime config is interpolated from environment variables.
+- Secrets are no longer hardcoded in Spring config.
+
+5. BACKEND ARCHITECTURE
+
+The backend follows a layered architecture:
+- Controller layer: REST endpoints, request routing, role checks
+- Service layer: business logic, transactional behavior, banking rules
+- Repository layer: JPA access and aggregate queries
+- Entity layer: persistence model and immutable ledger records
+- DTO layer: request/response validation contracts
+- Security layer: JWT, filters, authentication provider
+- Config layer: seeding, security, WebSocket, CORS, app settings
+- Utility layer: money scaling and request context helpers
+- Exception layer: typed API errors and global handling
+
+6. BACKEND CONTROLLERS
+
+Verified controller surface:
+- AuthController
+- AccountController
+- AccountOpeningController
+- AdminManagementController
+- AuditController
+- BeneficiaryController
+- FxRateController
+- LedgerController
+- LoanController
+- NotificationController
+- ProductApplicationController
+- ReportingController
+- ScheduledTransferController
+- TaxSlabController
+- Plus any security-adjacent endpoints and health/actuator exposure
+
+Important controller behavior:
+- Controllers enforce role access with @PreAuthorize.
+- Controllers convert HTTP requests into service calls.
+- LedgerController includes the most critical monetary workflows.
+- NotificationController now allows all authenticated roles, not just CUSTOMER.
+
+7. BACKEND SERVICES
+
+Verified service inventory includes:
+- AuthService
+- AccountService
+- AccountOpeningService
+- AuditService
+- BeneficiaryService
+- CurrentUserService
+- FraudService
+- FxRateService
+- LedgerService
+- LoanService
+- LoginAttemptService
+- NotificationService
+- ProductApplicationService
+- RealtimeService
+- ReportingService
+- RoleAdministrationService
+- ScheduledTransferService
+- StatementService
+- TaxSlabService
+- TransactionLimitService
+- UserDetailsServiceImpl
+
+Service responsibilities:
+- AuthService handles registration, login, JWT generation, and login failure tracking.
+- LedgerService is the transaction engine for withdraw, transfer, deposit approval, reversal, and balance updates.
+- BeneficiaryService manages UPI-style beneficiary verification and approval.
+- NotificationService handles in-app notifications and unread counts.
+- AuditService writes immutable audit logs.
+- FraudService evaluates velocity, large-amount, and low-balance conditions.
+- TransactionLimitService enforces per-transaction and daily caps.
+- FxRateService supports cross-currency conversion.
+- LoanService computes EMIs and installment schedules.
+- ScheduledTransferService runs recurring transfers.
+- StatementService exports PDF/CSV statements and receipts.
+- ReportingService aggregates customer rankings and tier assignments.
+- RoleAdministrationService manages users and roles.
+
+8. BACKEND DOMAIN MODEL
+
+Core entities:
+- User
+- Role
+- BankAccount
+- AccountOpeningRequest
+- ProductApplication
+- DepositRequest
+- LedgerEntry
+- Beneficiary
+- InAppNotification
+- AuditLog
+- FraudAlert
+- FxRate
+- LoanAccount
+- LoanInstallment
+- ScheduledTransfer
+- TaxSlab
+- CustomerTierAssignment
+
+Important entity properties:
+- User has username, email, BCrypt password, full name, roles, and enabled flag.
+- BankAccount has account number, customer, active flag, account type, currency, and optimistic version field.
+- LedgerEntry is immutable, references account, customer, entry type, amount, currency, related entry, creator, and timestamp.
+- AccountOpeningRequest and ProductApplication use workflow statuses.
+- DepositRequest captures approval-based deposit workflow.
+- Beneficiary stores verification/approval state for external transfers.
+- Notification records in-app messages and read timestamps.
+- TaxSlab stores tax thresholds and rates.
+- CustomerTierAssignment tracks monthly tiers.
+
+9. LEDGER AND ACCOUNTING MODEL
+
+The accounting model is ledger-based, not mutable-balance based.
+
+Important design rules:
+- LedgerEntry records are immutable.
+- @PreUpdate on LedgerEntry throws an exception.
+- All balance values are derived from ledger aggregates.
+- Transfers are double-entry: one debit and one credit entry.
+- Deposits are approval-based and only become ledger entries after approval.
+- Withdrawals are immediate but validated.
+
+Balance formula used in repository logic:
+- Credits: DEPOSIT, TRANSFER_CREDIT
+- Debits: WITHDRAWAL, TRANSFER_DEBIT, TAX_DEDUCTION, REVERSAL, LOAN_REPAYMENT
+
+The ledger engine uses transactional service methods and account locking to reduce race conditions.
+
+10. BANKING WORKFLOWS
+
+Account opening:
+- Customer submits request.
+- Executive moves request to review.
+- Executive approves or rejects.
+- Approval creates a bank account.
+
+Deposit flow:
+- Customer creates deposit request.
+- Executive approves or rejects.
+- Approval creates a DEPOSIT ledger entry.
+- Notification and audit logging are written.
+
+Withdrawal flow:
+- Customer submits withdrawal.
+- Service checks account ownership, active status, balance, transaction limits, and fraud thresholds.
+- Ledger withdrawal entry is written immediately.
+
+Transfer flow:
+- Customer specifies destination by account ID, account number, or beneficiary.
+- Service validates ownership, beneficiary state, same-account restriction, and balance.
+- Transfer is executed as paired debit and credit entries.
+- FX conversion is applied when currencies differ.
+
+Product application flow:
+- Customer submits application.
+- Manager reviews it.
+- Manager approves or rejects.
+- Approval may create loan-related records.
+
+Tax deduction flow:
+- Manager or executive can post manual tax deductions.
+- Admin manages tax slabs.
+
+Tiering flow:
+- Reporting service computes monthly rankings.
+- Manager can assign SILVER/GOLD/PLATINUM tiers.
+
+11. SECURITY MODEL
+
+Authentication:
+- JWT-based stateless authentication.
+- HS512 signing algorithm.
+- Passwords hashed with BCrypt.
+- Login requests use username and password.
+
+Authorization:
+- Method-level security via @PreAuthorize.
+- Role matrix is enforced across controllers.
+- ADMIN, MANAGER, EXECUTIVE, CUSTOMER roles are used.
+
+Security controls present:
+- JWT authentication filter.
+- Auth rate limiting filter.
+- Login failure tracking and lockout.
+- Role-based endpoint restrictions.
+- Typed unauthorized and validation exceptions.
+- CORS is now configurable instead of wildcard.
+- Secrets are moved into environment variables.
+
+Important fixes already made:
+- Notification endpoints now allow all authenticated roles rather than CUSTOMER only.
+- CORS origin list is parameterized.
+- JWT secret is no longer hardcoded in source config.
+
+12. VALIDATION AND ERROR HANDLING
+
+DTO validation:
+- Request DTOs use Jakarta validation annotations such as @NotNull, @NotBlank, @Size, and @Positive.
+- The backend rejects invalid input early.
+
+Exception model:
+- ApiException base class with status and error code.
+- NotFoundException
+- ValidationException
+- ConflictException
+- RateLimitException
+- UnauthorizedException
+- Global exception handler returns consistent API error responses
+
+Validation examples:
+- Transfers require positive amount and destination.
+- Withdrawals require positive amount.
+- Statement dates are checked for valid ordering.
+- Beneficiaries must be verified and approved before external transfer.
+- User-owned accounts are checked before customer actions.
+
+13. DATA ACCESS AND QUERY PATTERNS
+
+Repository use:
+- JPA repositories with custom queries and specifications.
+- Balance calculation uses an aggregate query over ledger entries.
+- Monthly customer ranking uses aggregation by month and year.
+- Search endpoints use pageable Specification queries.
+- Deposit approval queue uses ordered status queries.
+
+Performance characteristics:
+- Pagination is used where result sets can grow large.
+- Aggregate queries avoid loading all rows for simple summaries.
+- Some relations are lazy-loaded to avoid unnecessary data fetches.
+
+14. FRONTEND ARCHITECTURE
+
+The frontend follows a routed SPA structure.
+
+Main shell pieces:
+- App.jsx defines routes and protected routes.
+- main.jsx bootstraps the app.
+- AuthContext handles token and user state.
+- apiClient centralizes requests and auth headers.
+- Navigation renders role-based links and notification badge.
+- ErrorBoundary now catches unhandled rendering failures.
+
+Frontend behavior:
+- Token stored in localStorage.
+- Profile data fetched after login.
+- Route guarding uses ProtectedRoute.
+- Navigation changes based on roles and authentication state.
+- Notifications page and dashboard call notification endpoints.
+
+15. FRONTEND PAGES
+
+Verified page/component set:
+- Home
+- Login
+- Register
+- Dashboard
+- AccountRequestsPage
+- ProductApplicationsPage
+- LedgerPage
+- BeneficiariesPage
+- NotificationsPage
+- StatementsPage
+- TaxCenterPage
+- ReportsPage
+- AdminPanel
+- HelpPage
+- ProtectedRoute
+- AccessDenied
+- Navigation
+- ErrorBoundary
+
+Page roles and responsibilities:
+- Dashboard: landing area with balances, cards, quick actions, recent transactions, and notifications preview.
+- Ledger: withdrawal, transfer, deposit request, and ledger browsing.
+- Account Requests: customer submission and executive review queue.
+- Product Applications: customer applications and manager review queue.
+- Beneficiaries: beneficiary creation, verification, approval.
+- Notifications: list, unread count, mark read, mark all read.
+- Statements: PDF/CSV export and receipts.
+- Tax Center: tax slabs and manual deductions.
+- Reports: customer rankings and tier assignment.
+- Admin Panel: user, role, and access matrix management.
+- Help: role-specific workflow guidance.
+
+16. FRONTEND API USAGE
+
+Known API patterns in the UI:
+- POST /auth/login
+- POST /auth/register
+- GET /accounts/my
+- GET /accounts/summary
+- POST /account-requests
+- GET /account-requests/submitted
+- GET /account-requests/under-review
+- PUT /account-requests/{id}/start-review
+- PUT /account-requests/{id}/approve
+- PUT /account-requests/{id}/reject
+- POST /product-requests
+- GET /product-requests/submitted
+- GET /product-requests/manager-review
+- PUT /product-requests/{id}/start-review
+- PUT /product-requests/{id}/approve
+- PUT /product-requests/{id}/reject
+- POST /ledger/transactions/withdraw
+- POST /ledger/transactions/transfer
+- POST /ledger/deposits
+- GET /ledger/deposits/pending
+- PUT /ledger/deposits/{id}/approve
+- PUT /ledger/deposits/{id}/reject
+- GET /ledger/my
+- GET /ledger/account/{accountId}
+- GET /ledger/search
+- GET /ledger/statements
+- GET /ledger/entries/{id}/receipt
+- GET /notifications/my
+- GET /notifications/my/unread-count
+- PUT /notifications/{id}/read
+- PUT /notifications/read-all
+- GET /tax-slabs
+- POST /tax-slabs
+- PUT /tax-slabs/{id}
+- DELETE /tax-slabs/{id}
+- POST /tax-slabs/manual-deductions
+- GET /reports/top-customers
+- GET /reports/top-customers/metric
+- GET /reports/top-customers/tiers
+- POST /reports/top-customers/tiers
+- GET /admin/users
+- GET /admin/roles
+- GET /admin/access-matrix
+- FX, loan, scheduled transfer, and audit endpoints are also present in the backend surface
+
+17. UI/UX CHARACTERISTICS
+
+Current UI qualities:
+- Responsive routed SPA.
+- Modern banking dashboard structure.
+- Role-based navigation.
+- Notification badge in nav.
+- Cards, tables, and form-based workflows.
+- Separate workflow pages for staff and customers.
+
+Recent UI hardening:
+- Global error boundary added.
+- Notification access aligns with role model.
+- Routing and auth are cleanly separated.
+
+18. CONFIGURATION AND ENVIRONMENT
+
+Runtime config is now environment-driven.
+
+Key environment values used:
+- SERVER_PORT
+- SPRING_DATASOURCE_URL / DB_URL
+- SPRING_DATASOURCE_USERNAME / DB_USERNAME
+- SPRING_DATASOURCE_PASSWORD / DB_PASSWORD
+- SPRING_JPA_HIBERNATE_DDL_AUTO / JPA_DDL_AUTO
+- SPRING_JPA_OPEN_IN_VIEW
+- JWT_SECRET
+- JWT_EXPIRATION
+- APP_CORS_ALLOWED_ORIGINS
+- MYSQL_ROOT_PASSWORD
+- MYSQL_DATABASE
+- MYSQL_USER
+- MYSQL_PASSWORD
+
+Example environment file:
+- .env.example provides placeholder values only.
+
+19. DEPLOYMENT STATUS AND PORT MAPPING
+
+Current compose mapping:
+- backend container listens on 8080 and is published to host 8081.
+- frontend container serves on host port 80.
+- MySQL container listens on host port 3307.
+
+Observed container health:
+- Backend started successfully.
+- Frontend served assets successfully.
+- MySQL connected successfully.
+- WebSocket broker initialized successfully.
+
+20. DATABASE AND SEED DATA
+
+Seeded test users:
+- admin / AdminPass123!
+- manager / ManagerPass123!
+- executive / ExecutivePass123!
+- alice / CustPass123!
+- bob / CustPass123!
+
+Seed data behavior:
+- Users are created only if missing.
+- Roles are assigned on startup.
+- Seed accounts are intended for demo and testing, not production.
+
+21. DOCUMENTATION FILES
+
+Verified docs:
+- README.md: quick start and user guide.
+- project.txt: architecture and flows.
+- implementation.txt: roadmap and feature intent.
+- INTEGRATION_VERIFICATION.md: integration and completeness report.
+- CONTAINER_LOGS_SUMMARY.md: container health and runtime analysis.
+
+22. VALIDATION AND VERIFICATION STATUS
+
+What has been verified in the repo:
+- Backend compilation-related syntax checks on edited files.
+- Compose file syntax via docker compose config.
+- Frontend component syntax checks on edited files.
+- Container logs showed successful backend startup, database connection, and frontend asset delivery.
+- Notification access bug was identified and corrected.
+- Hardcoded secrets in runtime config were removed.
+- Error boundary was added for frontend resilience.
+
+23. KNOWN GAPS / FUTURE HARDENING
+
+Not yet fully production-hardened:
+- CORS should eventually be narrowed to one or a small set of production origins.
+- Production should use a migration tool instead of ddl-auto update/validate depending on environment.
+- open-in-view is better kept false in production, which is now configurable.
+- Frontend could still improve loading and empty states in several pages.
+- WebSocket frontend subscription for live balance updates is still a future enhancement.
+- Email/SMS delivery is not wired; only in-app notifications are implemented.
+- More integration and load tests would be valuable for transfer races and duplicate submissions.
+
+24. BANKING-GRADE RISK NOTES
+
+Important safety observations:
+- Transfer and withdrawal logic are already guarded by transactional boundaries and account locking.
+- Ledger entries are immutable, which is the correct pattern for auditability.
+- Real banking deployments would still need:
+  - externalized secrets manager
+  - stricter production CORS
+  - database migration discipline
+  - centralized logging/monitoring
+  - backup and restore automation
+  - alerting and incident response
+  - rate-limit dashboards and abuse detection
+
+25. USER-FACING FLOW SUMMARY
+
+Customer journey:
+- Register or log in.
+- Open account.
+- Wait for executive approval.
+- Deposit funds through approval flow.
+- Withdraw instantly after balance validation.
+- Transfer to own or approved external beneficiaries.
+- Apply for products.
+- View statements, receipts, and notifications.
+
+Staff journey:
+- Executive handles account approval and deposits.
+- Manager handles product approvals, tax deductions, and rankings.
+- Admin manages roles and tax slab configuration.
+
+26. OVERALL ASSESSMENT
+
+The project is a strong banking-style full-stack application with:
+- a clean domain model,
+- transactional ledger handling,
+- role-based workflows,
+- modern SPA routing,
+- structured config,
+- Docker-based deployment,
+- and a clear separation between customer, staff, and admin functions.
+
+Current state after recent hardening:
+- Notification permissions are aligned with the UI.
+- Runtime config is environment-driven.
+- CORS is configurable.
+- Frontend has a global error boundary.
+- The codebase is much closer to production-grade banking behavior than a typical demo app.
+
+27. FILES MOST IMPORTANT TO UNDERSTAND FIRST
+
+Backend:
+- backend/src/main/java/com/bms/service/LedgerService.java
+- backend/src/main/java/com/bms/controller/LedgerController.java
+- backend/src/main/java/com/bms/security/SecurityConfig.java
+- backend/src/main/resources/application.properties
+- backend/src/main/java/com/bms/config/DataInitializer.java
+
+Frontend:
+- frontend/src/App.jsx
+- frontend/src/main.jsx
+- frontend/src/context/AuthContext.jsx
+- frontend/src/services/apiClient.js
+- frontend/src/components/Dashboard.jsx
+- frontend/src/components/Navigation.jsx
+- frontend/src/components/LedgerPage.jsx
+- frontend/src/components/NotificationsPage.jsx
+- frontend/src/components/ErrorBoundary.jsx
+
+Deployment:
+- docker-compose.yml
+- .env.example
+- README.md
+
+28. FINAL NOTE
+
+This summary is intended as a canonical project map: architecture, flows, data model, security, deployment, UI behavior, operational constraints, and the remaining production hardening items.

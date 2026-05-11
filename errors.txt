@@ -1,0 +1,3 @@
+BMS end-to-end testing errors log
+
+No open issues from the latest natural-flow test pass.

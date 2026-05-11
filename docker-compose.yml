@@ -1,0 +1,60 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - bms-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - bms-network
+    environment:
+      - SERVER_PORT=${SERVER_PORT:-8080}
+      - SPRING_DATASOURCE_URL=${DB_URL:-jdbc:mysql://mysql:3306/bms_db}
+      - SPRING_DATASOURCE_USERNAME=${DB_USERNAME:-your_db_user}
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:-your_secure_password}
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=${JPA_DDL_AUTO:-update}
+      - SPRING_JPA_OPEN_IN_VIEW=${SPRING_JPA_OPEN_IN_VIEW:-false}
+      - JWT_SECRET=${JWT_SECRET:-your_super_secure_secret}
+      - JWT_EXPIRATION=${JWT_EXPIRATION:-86400000}
+      - APP_CORS_ALLOWED_ORIGINS=${APP_CORS_ALLOWED_ORIGINS:-http://localhost,http://localhost:80,http://localhost:3000}
+
+  mysql:
+    image: mysql:8.0
+    container_name: bms_mysql
+    ports:
+      - "3307:3306"
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-your_mysql_root_password}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-bms_db}
+      - MYSQL_USER=${MYSQL_USER:-your_db_user}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-your_secure_password}
+    networks:
+      - bms-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+networks:
+  bms-network:
+    driver: bridge
+
+volumes:
+  mysql_data:

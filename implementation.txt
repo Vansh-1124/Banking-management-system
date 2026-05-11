@@ -1,0 +1,44 @@
+Suggestions for next improvements
+
+Add
+- Transaction limits: per-day and per-transaction caps by role/account type.
+- Beneficiary/UPI-style payee management with add/verify/approve flow.
+- Transaction search and filters (date range, type, amount, status).
+- Notifications: email/SMS/in-app for debit/credit, approvals, and login alerts.
+- Audit trail: immutable log for admin actions and security events.
+- Fraud signals: velocity checks, unusual amount/location, repeated failures.
+- Backups and restore guide for MySQL with scheduled snapshots.
+- Observability: structured logs, metrics, and health details for DB/API.
+- Rate limiting and brute-force protection on auth endpoints.
+
+Modify
+- Replace RuntimeException with typed exceptions and consistent error payloads.
+- Validate transfer destination: same-user vs external, and prevent self-to-same-account.
+- Use BigDecimal rounding/scale in a single helper to avoid drift.
+- Add optimistic locking on balances or ledger insert to avoid race conditions.
+- Add pagination to ledger/report endpoints for large data sets.
+- Add input validation annotations in DTOs (size, min, max, pattern).
+- Frontend: add form-level validation messages and disabled submit on invalid data.
+- Dashboard: add quick balance refresh and last transaction preview.
+- Docs: consolidate help docs and keep a single source of truth.
+
+Remove
+- Legacy or duplicate docs if not needed for release (keep one primary guide).
+- Unused assets or placeholder images in frontend assets.
+- Any leftover dev-only scripts or example configs not used in Docker.
+
+Nice-to-have
+- Role-based theming for UI (customer vs staff view).
+- Export reports to CSV/PDF.
+- Multi-currency accounts with FX rates.
+- Scheduled transfers and recurring deposits.
+
+Features
+- UPI-style transfer with recipient lookup and confirmation.
+- Beneficiary management with verification and cool-down.
+- Transaction receipt generator and shareable PDF.
+- Account statements with filters and export.
+- Real-time balance updates via WebSocket.
+- Scheduled payments and standing instructions.
+- EMI schedule preview and repayment tracking.
+- Smart alerts for low balance and large debits.

@@ -1,0 +1,604 @@
+# BMS - Banking Management System
+## Complete Architecture and Flow Documentation
+
+---
+
+## 1. SYSTEM OVERVIEW
+
+**Full-Stack Banking Application** with role-based access, immutable audit ledger, multi-step approval workflows, and customer product lifecycle management.
+
+### Technology Stack
+- **Backend**: Java 17, Spring Boot, Spring Security (JWT), Spring Data JPA (Hibernate), MySQL 8.0
+- **Frontend**: React 18 + Vite, Context-based auth, Axios-like API client
+- **Infra**: Docker Compose (frontend: Nginx, backend: Java jar, mysql: 8.0)
+- **Security**: HS512 JWT tokens (minimum 64-byte secret), role-based method security (@PreAuthorize)
+
+### Key Design Principles
+1. **Immutable Ledger**: All LedgerEntry records are immutable; @PreUpdate throws exception
+2. **Role Matrix**: Strict RBAC with ADMIN, MANAGER, EXECUTIVE, CUSTOMER roles
+3. **Multi-Step Approval**: Account opening → Executive review; Product applications → Manager review; Deposits → Executive approval
+4. **Customer-Centric**: Customers can deposit (pending approval), withdraw (immediate), transfer (immediate)
+
+---
+
+## 2. SEEDED USERS & CREDENTIALS
+
+| Username | Email | Password | Role | Purpose |
+|----------|-------|----------|------|---------|
+| admin | admin@bms.test | AdminPass123! | ADMIN | System administrator |
+| manager | manager@bms.test | ManagerPass123! | MANAGER | Product application approver |
+| executive | executive@bms.test | ExecutivePass123! | EXECUTIVE | Account & deposit approver |
+| alice | alice@bms.test | CustPass123! | CUSTOMER | Test customer 1 |
+| bob | bob@bms.test | CustPass123! | CUSTOMER | Test customer 2 |
+
+---
+
+## 3. QUICK START: DOCKER & TESTING
+
+### Build & Run
+```bash
+cd d:\code\bms
+docker compose up --build -d
+
+# Verify all services running
+docker compose ps
+
+# Check backend health
+curl http://localhost:8081/api/health
+
+# Test login (admin)
+curl -X POST http://localhost:8081/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"AdminPass123!"}'
+
+# Access frontend
+open http://localhost:3000
+```
+
+### Stopping
+```bash
+docker compose down
+```
+
+---
+
+## 4. COMPLETE END-TO-END FLOW: Alice Opens Account & Deposits
+
+### Step 1: Alice Registers
+- Frontend: Navigate to /register
+- Form: alice / alice@bms.test / CustPass123! / Alice Johnson
+- Backend: Creates User with CUSTOMER role, returns JWT token
+- Frontend: Auto-login, navigates to /dashboard
+
+### Step 2: Alice Requests Account Opening
+- Dashboard: Click "Account Opening Workflow" → /account-requests
+- Form: Submit remarks "First time applying, approve please"
+- Backend: POST /account-requests → Creates AccountOpeningRequest (status=SUBMITTED)
+- Database: accountopeningrequests row created
+
+### Step 3: Executive Reviews & Approves
+- Executive logs in, navigates to /account-requests
+- View: "Submitted queue" shows Alice's SUBMITTED request
+- Action: Click "Move to review" → PUT /account-requests/{id}/start-review (status→UNDER_REVIEW)
+- Action: Click "Approve" → PUT /account-requests/{id}/approve
+- Backend: Creates BankAccount with unique accountNumber, links to Alice
+- Database: bank_accounts row created, accountopeningrequests.status = APPROVED
+
+### Step 4: Alice Sees Account in Dashboard
+- Alice refreshes /dashboard
+- Backend: GET /accounts/summary returns [AccountSummary(accountNumber=123456789, balance=0, products=[])]
+- Frontend: Dashboard shows account card with balance 0
+
+### Step 5: Alice Requests Deposit
+- Alice navigates to /ledger (Ledger Workspace)
+- Form: "Deposit request" section → accountId, amount=50000, description="Initial deposit"
+- Frontend: POST /ledger/deposits
+- Backend: Creates DepositRequest (status=SUBMITTED)
+- Database: deposit_requests row created
+
+### Step 6: Executive Approves Deposit
+- Executive navigates to /ledger
+- View: "Pending deposit requests" shows Alice's deposit
+- Action: Click "Approve" → PUT /ledger/deposits/{requestId}/approve
+- Backend:
+  - Creates LedgerEntry (type=DEPOSIT, amount=50000)
+  - Updates DepositRequest.status = APPROVED
+  - Balance calculation: +50000 (DEPOSIT is credit)
+- Database: ledger_entries row created (immutable), depositrequest marked APPROVED
+
+### Step 7: Alice Withdraws Money
+- Alice navigates to /ledger → "Withdraw" form
+- Form: accountId, amount=5000, description="ATM withdrawal"
+- Frontend: POST /ledger/transactions/withdraw
+- Backend: Creates LedgerEntry (type=WITHDRAWAL, amount=5000)
+- Database: ledger_entries row created, balance now = 50000 - 5000 = 45000
+
+### Step 8: Alice Transfers to Bob
+- Alice navigates to /ledger → "Post transfer" form
+- Form: fromAccount=Alice's, toAccount=Bob's, amount=10000
+- Frontend: POST /ledger/transactions/transfer
+- Backend:
+  - Creates TRANSFER_DEBIT on Alice's account (amount=10000)
+  - Creates TRANSFER_CREDIT on Bob's account (relatedEntryId=debit.id)
+- Database: Two ledger_entries rows created, atomic transaction
+- Result: Alice's balance = 45000 - 10000 = 35000; Bob gains 10000
+
+### Step 9: Alice Applies for Loan
+- Alice navigates to /product-requests → "Apply for product"
+- Form: Product=LOAN, Amount=200000, Remarks="For home"
+- Frontend: POST /product-requests
+- Backend: Creates ProductApplication (status=SUBMITTED)
+- Database: productapplications row created
+
+### Step 10: Manager Reviews & Approves Loan
+- Manager logs in, navigates to /product-requests
+- View: "Submitted queue" shows Alice's LOAN application
+- Action: Click "Move to review" → Moves to "Manager review queue"
+- Action: Click "Approve" → PUT /product-requests/{id}/approve
+- Backend: ProductApplication.status = APPROVED
+- Database: productapplications.status = APPROVED
+
+### Step 11: Dashboard Reflects Loan Product
+- Alice refreshes /dashboard
+- Backend: GET /accounts/summary
+  - Queries ProductApplicationRepository.findByCustomerIdAndStatus(alice.id, APPROVED)
+  - Finds [ProductApplication(productType=LOAN)]
+  - Returns products=["LOAN"]
+- Frontend: Dashboard shows account card with "LOAN" badge
+
+---
+
+## 5. ROLE-BASED ACCESS CONTROL (RBAC)
+
+### CUSTOMER Permissions
+✅ Register, login, view own profile
+✅ Submit account opening request, view own requests
+✅ Apply for products (LOAN, CREDIT_CARD, FIXED_DEPOSIT)
+✅ Withdraw (immediate), Transfer (immediate), Request Deposit (pending)
+✅ View own ledger entries, account summaries
+
+❌ Approve accounts (EXECUTIVE only)
+❌ Manage product applications (MANAGER only)
+❌ Create manual tax deductions (MANAGER/EXECUTIVE only)
+
+### MANAGER Permissions
+✅ View all accounts
+✅ Review & approve/reject product applications
+✅ Apply manual tax deductions
+✅ View top customer rankings
+
+❌ Approve account opening (EXECUTIVE only)
+❌ Approve deposits (EXECUTIVE only)
+❌ Manage users/roles (ADMIN only)
+
+### EXECUTIVE Permissions
+✅ View all accounts
+✅ Review & approve/reject account opening requests
+✅ Approve/reject customer deposit requests
+✅ View account ledger entries, all transactions
+✅ View top customer rankings
+
+❌ Approve product applications (MANAGER only)
+❌ Manage users/roles (ADMIN only)
+❌ Create tax slabs (ADMIN only)
+
+### ADMIN Permissions
+✅ Manage users (assign/revoke roles)
+✅ View role access matrix
+✅ Create/update/delete tax slabs (protected: cannot delete ADMIN role)
+✅ All CUSTOMER, MANAGER, EXECUTIVE operations
+
+---
+
+## 6. API ENDPOINTS MATRIX
+
+### Authentication
+| Endpoint | Method | Role | Body | Response |
+|----------|--------|------|------|----------|
+| /auth/register | POST | public | {username, email, password, fullName} | {userId, token, username, email} |
+| /auth/login | POST | public | {username, password} | {userId, token, username, email} |
+
+### Accounts
+| Endpoint | Method | Role | Response |
+|----------|--------|------|----------|
+| /accounts/my | GET | CUSTOMER | List[BankAccount] |
+| /accounts/summary | GET | CUSTOMER | List[AccountSummary] (with balance & products) |
+| /accounts/all | GET | MANAGER/EXECUTIVE/ADMIN | List[BankAccount] |
+
+### Account Opening
+| Endpoint | Method | Role | Body/Action |
+|----------|--------|------|-------------|
+| /account-requests | POST | CUSTOMER | {remarks} → creates SUBMITTED request |
+| /account-requests/my | GET | CUSTOMER | view own requests |
+| /account-requests/submitted | GET | EXECUTIVE | pending approval queue |
+| /account-requests/under-review | GET | EXECUTIVE | under review queue |
+| /account-requests/{id}/start-review | PUT | EXECUTIVE | {remarks} → SUBMITTED → UNDER_REVIEW |
+| /account-requests/{id}/approve | PUT | EXECUTIVE | {remarks} → creates BankAccount, status→APPROVED |
+| /account-requests/{id}/reject | PUT | EXECUTIVE | {remarks} → status→REJECTED |
+
+### Product Applications
+| Endpoint | Method | Role | Body/Action |
+|----------|--------|------|-------------|
+| /product-requests | POST | CUSTOMER | {productType, requestedAmount, remarks} |
+| /product-requests/my | GET | CUSTOMER | view own applications |
+| /product-requests/submitted | GET | MANAGER | SUBMITTED queue |
+| /product-requests/manager-review | GET | MANAGER | MANAGER_REVIEW queue |
+| /product-requests/{id}/start-review | PUT | MANAGER | {remarks} → MANAGER_REVIEW |
+| /product-requests/{id}/approve | PUT | MANAGER | {remarks} → APPROVED |
+| /product-requests/{id}/reject | PUT | MANAGER | {remarks} → REJECTED |
+
+### Ledger & Transactions
+| Endpoint | Method | Role | Body/Action |
+|----------|--------|------|-------------|
+| /ledger/entries | POST | MANAGER/EXECUTIVE | {accountId, entryType, amount, ...} → admin entry |
+| /ledger/entries/{id}/reversal | POST | MANAGER/EXECUTIVE | {remarks} → creates REVERSAL entry |
+| /ledger/my | GET | CUSTOMER | own ledger entries |
+| /ledger/account/{accountId} | GET | MANAGER/EXECUTIVE/ADMIN | account entries |
+| /ledger/transactions/withdraw | POST | CUSTOMER | {accountId, amount, description} → WITHDRAWAL |
+| /ledger/transactions/transfer | POST | CUSTOMER | {fromAccountId, toAccountId, amount, description} → TRANSFER_DEBIT + TRANSFER_CREDIT |
+| /ledger/deposits | POST | CUSTOMER | {accountId, amount, description} → SUBMITTED request |
+| /ledger/deposits/pending | GET | EXECUTIVE | pending deposit requests |
+| /ledger/deposits/{id}/approve | PUT | EXECUTIVE | {} → creates DEPOSIT entry, status→APPROVED |
+| /ledger/deposits/{id}/reject | PUT | EXECUTIVE | {remarks} → status→REJECTED |
+
+### Tax & Reporting
+| Endpoint | Method | Role | Body/Action |
+|----------|--------|------|-------------|
+| /tax-slabs | GET | public | view all tax slabs |
+| /tax-slabs | POST | ADMIN | {name, minAmount, maxAmount, taxRatePercent, active} |
+| /tax-slabs/{id} | PUT | ADMIN | update tax slab |
+| /tax-slabs/{id} | DELETE | ADMIN | delete tax slab |
+| /tax-slabs/manual-deductions | POST | MANAGER/EXECUTIVE | {customerId, amount} → creates TAX_DEDUCTION entry |
+| /reports/top-customers | GET | MANAGER/EXECUTIVE/ADMIN | monthly customer rankings |
+| /reports/top-customers/tiers | POST | MANAGER | {year, month, assignments} → assigns SILVER/GOLD/PLATINUM |
+| /reports/top-customers/tiers | GET | MANAGER/EXECUTIVE/ADMIN | view tier assignments |
+
+### Admin
+| Endpoint | Method | Role | Body/Action |
+|----------|--------|------|-------------|
+| /admin/access-matrix | GET | ADMIN | view role-permission matrix |
+| /admin/users | GET | ADMIN | list all users |
+| /admin/roles | GET | ADMIN | list all roles |
+| /admin/users/{userId}/roles/{roleName} | POST | ADMIN | assign role to user |
+| /admin/users/{userId}/roles/{roleName} | DELETE | ADMIN | revoke role from user |
+
+---
+
+## 7. FRONTEND PAGES & FEATURES
+
+### Public Pages
+- **/login** → Login form (username, password)
+- **/register** → Registration form (username, email, password, fullName)
+- **/** → Home page with login/register links
+
+### Protected Pages (requires JWT)
+- **/dashboard** (all roles)
+  - Profile info (username, email, roles)
+  - Account summaries (balance + products)
+  - Workspace modules navigation
+  
+- **/account-requests** (CUSTOMER, EXECUTIVE)
+  - Customer: submit account opening request, view own requests
+  - Executive: view & manage submitted/under-review queues
+  
+- **/product-requests** (CUSTOMER, MANAGER)
+  - Customer: apply for products, view applications, EMI/FD calculators
+  - Manager: view & manage submitted/review queues
+  
+- **/ledger** (CUSTOMER, MANAGER, EXECUTIVE, ADMIN)
+  - Customer: withdraw, transfer, deposit request, view ledger
+  - Executive: approve/reject deposits, view account ledger
+  - Manager/Admin: create admin entries, reversals, account explorer
+  
+- **/tax-center** (ADMIN, MANAGER, EXECUTIVE)
+  - View tax slabs
+  - Admin: create/edit/delete tax slabs
+  - Manager/Executive: apply manual tax deductions
+  
+- **/reports** (MANAGER, EXECUTIVE, ADMIN)
+  - View top-customer rankings
+  - Manager: assign monthly customer tiers
+  
+- **/admin** (ADMIN only)
+  - Manage users & roles
+  - View access matrix
+  - Role operations (assign/revoke)
+
+---
+
+## 8. DATA MODELS & KEY QUERIES
+
+### Core Entities
+1. **User**: username (unique), email, password (BCrypt), fullName, enabled, roles (M:M)
+2. **Role**: name (ADMIN, MANAGER, EXECUTIVE, CUSTOMER)
+3. **BankAccount**: accountNumber (unique), customer (FK), active, createdAt
+4. **AccountOpeningRequest**: customer, status, approvedAccount (1:1), approvedBy, remarks
+5. **ProductApplication**: customer, productType, requestedAmount, status, approvedBy, remarks
+6. **DepositRequest**: account, customer, amount, status, approvedBy, approvedAt
+7. **LedgerEntry**: account, customer, entryType, amount, referenceCode (UUID), createdBy, createdAt (immutable)
+8. **TaxSlab**: name, minAmount, maxAmount, taxRatePercent, active
+9. **CustomerTierAssignment**: customer, reportMonth, reportYear, tier, assignedBy
+
+### Key Queries
+- `BankAccountRepository.findByCustomerIdAndActiveTrue(customerId)` → customer's active account
+- `LedgerEntryRepository.getBalanceForAccount(accountId)` → SUM(DEPOSIT + TRANSFER_CREDIT - WITHDRAWAL - ...)
+- `ProductApplicationRepository.findByCustomerIdAndStatus(customerId, APPROVED)` → customer's approved products
+- `DepositRequestRepository.findByStatusOrderByCreatedAtAsc(SUBMITTED)` → pending deposits for executive
+
+---
+
+## 9. LEDGER ENTRY TYPES & BALANCE RULES
+
+| Entry Type | Impact | Example |
+|-----------|--------|---------|
+| DEPOSIT | +credit | Bank credit of customer deposit |
+| WITHDRAWAL | -debit | ATM withdrawal by customer |
+| TRANSFER_DEBIT | -debit | Customer transfer from their account |
+| TRANSFER_CREDIT | +credit | Customer transfer to another account |
+| TAX_DEDUCTION | -debit | Manual tax deduction by manager |
+| REVERSAL | reverses original | Correction of previous entry |
+| CORRECTION | adjustment | Admin correction entry |
+
+**Balance Formula**:
+```
+balance = SUM(amount) WHERE entryType IN (DEPOSIT, TRANSFER_CREDIT)
+        - SUM(amount) WHERE entryType IN (WITHDRAWAL, TRANSFER_DEBIT, TAX_DEDUCTION, REVERSAL_OF_CREDIT)
+```
+
+---
+
+## 10. DOCKER COMPOSE CONFIGURATION
+
+### Services
+```yaml
+services:
+  frontend:
+    image: bms-frontend:latest
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    environment:
+      - VITE_API_BASE_URL=http://backend:8081/api
+
+  backend:
+    image: bms-backend:latest
+    ports:
+      - "8081:8081"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      - JWT_SECRET=your-secret-key-minimum-64-bytes-here
+      - DB_HOST=mysql
+      - DB_USER=bms_user
+      - DB_PASSWORD=bms_password
+      - DB_NAME=bms_db
+
+  mysql:
+    image: mysql:8.0
+    ports:
+      - "3306:3306"
+    environment:
+      - MYSQL_ROOT_PASSWORD=root_password
+      - MYSQL_DATABASE=bms_db
+      - MYSQL_USER=bms_user
+      - MYSQL_PASSWORD=bms_password
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+```
+
+---
+
+## 11. SECURITY FEATURES
+
+### JWT Authentication
+- Algorithm: HS512 (HMAC with SHA-512)
+- Secret: minimum 64 UTF-8 bytes (verified at startup)
+- Token structure: Header.Payload.Signature
+- Expiry: 24 hours (configurable)
+- Storage: localStorage on frontend
+
+### Method-Level Security (@PreAuthorize)
+- `@PreAuthorize("hasRole('CUSTOMER')")` → only CUSTOMER role
+- `@PreAuthorize("hasAnyRole('MANAGER','EXECUTIVE')")` → multiple roles
+- Checked before method execution
+
+### Password Security
+- BCrypt hashing (strength=10)
+- Never stored as plain text
+- Validated against user input at login
+
+### Immutable Audit Trail
+- LedgerEntry @PreUpdate throws UnsupportedOperationException
+- No updates to transactions; only reversals via new REVERSAL entry
+- referenceCode (UUID) for each entry enables audit trail
+
+### Protected Roles
+- ADMIN role cannot be deleted via RoleAdministrationService.deleteRole()
+- Enforced by ProtectedRole marker
+- Prevents accidental loss of system admin privileges
+
+---
+
+## 12. TROUBLESHOOTING
+
+### Issue: Backend won't start
+**Cause**: JWT_SECRET < 64 bytes
+**Solution**: Set JWT_SECRET env var to >= 64 character string
+```bash
+docker compose down
+docker compose up --build -d
+```
+
+### Issue: Login fails after registration
+**Cause**: Token generation failed silently during registration
+**Solution**: Manual login using credentials
+**Check**: Backend logs for JWT secret errors
+
+### Issue: No data showing after startup
+**Cause**: DataInitializer seed didn't run
+**Solution**: Check backend logs; verify mysql is healthy
+```bash
+docker logs bms_backend
+docker compose ps
+```
+
+### Issue: Balance calculation incorrect
+**Cause**: Ledger query logic mismatch
+**Check**: LedgerEntryRepository.getBalanceForAccount() JPQL query
+**Verify**: SELECT SUM(CASE WHEN entryType IN (...) THEN amount ELSE -amount END)
+
+---
+
+## 13. FILE STRUCTURE
+
+```
+d:\code\bms\
+├── backend/
+│   ├── src/main/java/com/bms/
+│   │   ├── controller/           # REST endpoints
+│   │   ├── service/              # Business logic
+│   │   ├── entity/               # JPA entities
+│   │   ├── repository/           # Data access
+│   │   ├── dto/                  # Request/response
+│   │   ├── enums/                # ProductType, RequestStatus, etc.
+│   │   ├── security/             # JWT, auth filters
+│   │   ├── config/               # DataInitializer
+│   │   └── BankingApplication.java
+│   ├── pom.xml
+│   └── Dockerfile
+├── frontend/
+│   ├── src/
+│   │   ├── components/           # React pages
+│   │   ├── context/              # AuthContext
+│   │   ├── services/             # apiClient
+│   │   ├── styles/               # CSS
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   ├── vite.config.js
+│   ├── package.json
+│   └── index.html
+├── docker-compose.yml
+├── nginx.conf
+├── cred.txt                      # User credentials
+├── project.txt                   # This file
+└── README.md                     # Quick start guide
+```
+
+---
+
+## 14. NEXT STEPS & DEPLOYMENT
+
+### Local Testing
+1. `docker compose up --build -d`
+2. Visit http://localhost:3000
+3. Login with credentials from cred.txt
+4. Execute end-to-end flows (see Section 4)
+
+### Production Deployment
+1. Update JWT_SECRET to secure 64+ byte key
+2. Configure database backup strategy
+3. Set up SSL/TLS for HTTPS
+4. Implement logging aggregation (ELK, CloudWatch)
+5. Add monitoring & alerting (Prometheus, Grafana)
+6. Deploy to orchestration platform (Kubernetes, AWS ECS)
+
+---
+
+**Documentation Version**: 1.0
+**Last Updated**: 2026-04-29
+**Authors**: BMS Development Team
+  - Deposit
+  - Withdrawal
+  - Exception handling/support cases
+
+6. Product Application Flow
+- CUSTOMER can apply for:
+  - Credit Card (CC)
+  - Loan
+  - Fixed Deposit (FD)
+- MANAGER manages and approves/rejects these applications.
+
+7. Calculators
+- Loan EMI calculator available while applying for loan.
+- FD returns calculator available while applying for fixed deposit.
+
+8. Ledger and Transaction Recording
+- Every financial transaction must be stored in ledger records.
+- Ledger entries must be immutable and auditable.
+- Monthly aggregation required for reporting.
+
+9. Reporting and Customer Segmentation
+- At the end of each month, EXECUTIVE generates top-customer report using transaction activity.
+- MANAGER assigns segments:
+  - Gold
+  - Silver
+  - Platinum
+
+10. Tax Slab Handling
+- Tax slabs must be defined in system configuration.
+- If funds cross slab limits, tax deduction process exists but is manual.
+- No automatic tax deduction for now.
+
+11. Current Functional Intent Summary
+- Role-based platform with strict admin control.
+- Customer-first onboarding without role selection.
+- Approval-driven operations for account and product lifecycle.
+- Strong ledger trail for all transactions.
+- Monthly business reporting and segmentation.
+- Manual tax control as initial phase requirement.
+
+12. Suggested Next Implementation Sequence
+1) Finalize permission matrix for all roles and endpoints.
+2) Implement account opening request module (entity + workflow + executive queue).
+3) Implement transaction ledger with clear debit/credit entries.
+4) Implement product application module with manager approval queue.
+5) Add EMI and FD calculators in frontend and backend validation.
+6) Add monthly reporting job and top-customer ranking logic.
+7) Add segmentation management screen for manager.
+8) Add tax slab configuration and manual deduction workflow.
+
+13. Locked Role-Permission Matrix (Implemented Baseline)
+- PUBLIC
+  - Auth Register/Login only
+- ADMIN
+  - Full role administration
+  - Assign/remove user roles
+  - Delete roles except ADMIN (blocked)
+  - Manage tax slab configuration
+  - View governance reports
+- CUSTOMER
+  - Create and view own account opening requests
+  - Create and view own product applications
+  - View own ledger entries
+- EXECUTIVE
+  - Move account requests to UNDER_REVIEW
+  - Approve/reject account requests
+  - Create ledger entries and reversal/correction entries
+  - Trigger manual tax deductions using configured slabs
+  - Generate top-customer report
+- MANAGER
+  - Move product requests to MANAGER_REVIEW
+  - Approve/reject product requests
+  - Trigger manual tax deductions
+  - Assign customer tiers (Silver/Gold/Platinum)
+
+14. Workflow Enums (Locked)
+- AccountRequestStatus: SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED
+- ProductRequestStatus: SUBMITTED, MANAGER_REVIEW, APPROVED, REJECTED
+
+15. Ledger Governance Rules (Locked)
+- Ledger is append-only and immutable.
+- Existing entries are never edited; reversals/corrections are added as new rows.
+- Every approval and financial action stores actor and timestamps for audit.
+
+16. Tax Strategy (Phase 1)
+- Tax slabs are database-configured and admin-managed.
+- Tax deduction is manual trigger only (no automated deduction job in this phase).
+
+17. Top Customer Ranking Metric (Locked)
+- Formula: weightedScore = totalTransactionValue + (transactionCount * 1000)
+- This metric is fixed for monthly consistency unless explicitly versioned later.
